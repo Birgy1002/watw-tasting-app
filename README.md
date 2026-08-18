@@ -1,4 +1,4 @@
-# WATW Tasting Companion — Prototype v0.6
+# WATW Tasting Companion — Prototype v0.7
 
 A small, mobile-first tasting app for private use on winery visits and at-home tastings.
 
@@ -101,9 +101,13 @@ Tastings are stored in the browser's `localStorage`. Deleting website data/brows
 
 ## Version
 
-0.3.0 — aroma/flavor groups stay open while descriptors are selected; groups close only when the user taps the header again. Google Sheets credentials remain device-local only.
-
+0.7.0 — each tasting is kept as a separate local session; the home/history screens show all saved tastings and pending exports. Multiple winery visits can be stored offline and exported together later with **Export all pending**.
 
 ## v0.6 save flow
 
 Each wine keeps its own unique local ID. At the end of a tasting you can use **Save & Add Next Wine** to save the current wine and open a fresh wine record, or **Save & Finish** to return to the session summary. The session summary marks records as Draft, Saved locally, or Sent.
+
+
+## v0.7 travel / multi-session flow
+
+Starting **New Tasting** always appends a new local session and does not replace earlier tastings. **Saved Tastings** lists all sessions on the device. Saved wines that have not yet been sent to Google Sheets are marked as pending. When back online, **Export all pending** sends pending saved wines from every tasting session in one batch. Exporting does not delete local tastings.

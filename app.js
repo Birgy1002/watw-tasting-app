@@ -1,4 +1,4 @@
-const APP_VERSION = '0.6.0';
+const APP_VERSION = '0.7.0';
 const STORAGE_KEY = 'watw_tasting_state_v1';
 const SETTINGS_KEY = 'watw_tasting_settings_v1';
 
@@ -45,6 +45,9 @@ function today(){ return new Date().toISOString().slice(0,10); }
 function showToast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),1800); }
 function currentSession(){ return state.sessions.find(s=>s.id===state.currentSessionId); }
 function currentWine(){ const s=currentSession(); return s?.wines.find(w=>w.id===state.currentWineId); }
+function savedWines(s){ return (s?.wines||[]).filter(w=>Boolean(w.savedAt)); }
+function pendingWinesForSession(s){ return savedWines(s).filter(w=>!w.synced); }
+function allPendingWines(){ return state.sessions.flatMap(s=>pendingWinesForSession(s).map(w=>({session:s,wine:w}))); }
 
 function newWine(){ return {
   id: uid('wine'), name:'', vintage:'', grapes:'', region:'', style:'Still', color:'White',
@@ -65,6 +68,7 @@ function updateWine(mutator){
   mutator(s.wines[i]);
   s.wines[i].lastEditedAt=new Date().toISOString();
   s.wines[i].synced=false;
+  s.updatedAt=new Date().toISOString();
   save();
 }
 
@@ -80,6 +84,7 @@ function persistCurrentWine(){
   w.savedAt=new Date().toISOString();
   w.lastEditedAt=w.savedAt;
   w.synced=false;
+  s.updatedAt=w.savedAt;
   save();
   return true;
 }
@@ -89,6 +94,7 @@ function addFreshWine(){
   if(!s) return null;
   const nw=newWine();
   s.wines.push(nw);
+  s.updatedAt=new Date().toISOString();
   state.currentWineId=nw.id;
   state.step=null;
   save();
@@ -113,19 +119,22 @@ function topbar({title='',sub='',back=null,right=''}){ return `<div class="topba
 </div>`; }
 
 function renderHome(){
-  const last=[...state.sessions].sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const last=[...state.sessions].sort((a,b)=>(b.updatedAt||b.createdAt||b.date).localeCompare(a.updatedAt||a.createdAt||a.date))[0];
+  const pending=allPendingWines().length;
+  const savedCount=state.sessions.reduce((n,s)=>n+savedWines(s).length,0);
   return `<main class="shell">
     ${topbar({title:'Tasting Companion',right:`<button class="icon-btn" data-route="settings">${icon('settings')}</button>`})}
     <section class="hero"><div class="eyebrow">Wine all the Way</div><h1>Taste. Notice. Remember.</h1><p class="muted">A light, personal tasting companion for winery visits and tastings at home.</p></section>
     <div class="card">
-      <h3>Start a tasting</h3><p class="muted">Create a session, add wines, and taste with as little typing as possible.</p>
+      <h3>Start a tasting</h3><p class="muted">Each new tasting is stored as a separate session on this device. Starting another tasting never replaces an earlier one.</p>
       <button class="primary" data-route="newSession">New Tasting</button>
     </div>
+    ${state.sessions.length?`<div class="card soft"><div class="section-kicker">Saved on this device</div><div class="stat-grid"><div class="stat"><strong>${state.sessions.length}</strong>tastings</div><div class="stat"><strong>${savedCount}</strong>wines</div><div class="stat"><strong>${pending}</strong>pending</div></div><p class="small muted">You can visit several wineries offline and export everything to Google Sheets later.</p><div class="action-row"><button class="ghost" data-route="history">Saved Tastings</button>${pending?`<button class="primary" id="sync-all-pending">Export all ${pending} pending</button>`:''}</div></div>`:''}
     <div class="grid-2">
-      <button class="ghost" data-route="history">${icon('history')} Previous Tastings</button>
+      <button class="ghost" data-route="history">${icon('history')} Saved Tastings</button>
       <button class="ghost" data-route="settings">${icon('settings')} Settings & Google Sheets</button>
     </div>
-    ${last?`<div class="card soft"><div class="eyebrow">Most recent</div><h3>${esc(last.winery||last.name||'Tasting')}</h3><p class="muted">${esc(last.date)} · ${last.wines.length} wine${last.wines.length===1?'':'s'} · ${esc(last.taster)}</p><button class="ghost" data-open-session="${last.id}">Open tasting</button></div>`:''}
+    ${last?`<div class="card soft"><div class="eyebrow">Most recent</div><h3>${esc(last.winery||last.name||'Tasting')}</h3><p class="muted">${esc(last.date)} · ${savedWines(last).length} saved wine${savedWines(last).length===1?'':'s'} · ${esc(last.taster)}</p><button class="ghost" data-open-session="${last.id}">Open tasting</button></div>`:''}
   </main>`;
 }
 
@@ -250,17 +259,17 @@ function renderConclusion(w){ const c=w.conclusion; return `<section><div class=
 
 function nextButton(step){ return `<div class="action-row"><button class="primary" data-next-step="${step}">Next</button></div>`; }
 
-function renderSummary(){ const s=currentSession(); if(!s) return renderHome(); const fav=s.wines.filter(w=>w.conclusion.favorite).length; const bought=s.wines.reduce((n,w)=>n+(Number(w.conclusion.bottles)||0),0); const spent=s.wines.reduce((n,w)=>n+(Number(w.conclusion.bottles)||0)*(Number(w.conclusion.price)||0),0);
+function renderSummary(){ const s=currentSession(); if(!s) return renderHome(); const fav=s.wines.filter(w=>w.conclusion.favorite).length; const bought=s.wines.reduce((n,w)=>n+(Number(w.conclusion.bottles)||0),0); const spent=s.wines.reduce((n,w)=>n+(Number(w.conclusion.bottles)||0)*(Number(w.conclusion.price)||0),0); const pending=pendingWinesForSession(s).length;
  return `<main class="shell">${topbar({title:s.winery||'Tasting',sub:`${s.date} · ${s.location}`,back:'home',right:`<button class="icon-btn" data-route="settings">${icon('settings')}</button>`})}
   <div class="stat-grid"><div class="stat"><strong>${s.wines.length}</strong>wines</div><div class="stat"><strong>${fav}</strong>favorites</div><div class="stat"><strong>${bought}</strong>bottles</div></div>
-  <div class="action-row"><button class="primary" id="add-wine">+ Add Wine</button><button class="ghost" id="sync-session">Export to Google Sheets</button></div>
+  <div class="action-row"><button class="primary" id="add-wine">+ Add Wine</button>${pending?`<button class="ghost" id="sync-session">Export ${pending} pending</button>`:`<button class="ghost" disabled>All saved wines exported</button>`}</div>
   ${spent?`<p class="small muted">Purchase total: €${spent.toFixed(2)}</p>`:''}
   <div class="list">${s.wines.length?s.wines.map((w,i)=>wineListItem(w,i)).join(''):`<div class="empty"><div class="big">◇</div>No wines yet.</div>`}</div>
   <div class="card soft"><div class="section-kicker">Session</div><p><strong>Taster:</strong> ${esc(s.taster)}<br><strong>Mode:</strong> ${esc(s.mode)}<br><strong>Session key:</strong> <span class="small muted">${esc(deterministicSessionKey(s))}</span></p></div>
  </main>`; }
 function wineListItem(w,i){ return `<div class="list-item" data-edit-wine="${w.id}"><div class="list-item-top"><div><strong>${i+1}. ${esc(w.name||'Untitled wine')}</strong><div class="small muted">${esc(w.vintage)} ${w.grapes?`· ${esc(w.grapes)}`:''}</div></div><div class="favorite-star ${w.conclusion.favorite?'active':''}">★</div></div><div>${w.conclusion.personal?`<span class="pill burgundy">${esc(w.conclusion.personal)}</span>`:''}${w.conclusion.wouldBuy?`<span class="pill">Buy: ${esc(w.conclusion.wouldBuy)}</span>`:''}${Number(w.conclusion.bottles)>0?`<span class="pill gold">${w.conclusion.bottles} bottle${Number(w.conclusion.bottles)===1?'':'s'}</span>`:''}<span class="pill"><span class="sync-dot ${w.synced?'ok':''}"></span>${w.synced?'Sent':(w.savedAt?'Saved locally':'Draft')}</span></div></div>`; }
 
-function renderHistory(){ return `<main class="shell">${topbar({title:'Previous Tastings',back:'home'})}<div class="list">${state.sessions.length?[...state.sessions].sort((a,b)=>b.date.localeCompare(a.date)).map(s=>`<div class="list-item" data-open-session="${s.id}"><div class="list-item-top"><div><strong>${esc(s.winery||'Tasting')}</strong><div class="small muted">${esc(s.date)} · ${esc(s.location)} · ${esc(s.taster)}</div></div><span class="pill">${s.wines.length} wines</span></div></div>`).join(''):`<div class="empty"><div class="big">↺</div>No tastings yet.</div>`}</div></main>`; }
+function renderHistory(){ const pending=allPendingWines().length; return `<main class="shell">${topbar({title:'Saved Tastings',back:'home'})}${state.sessions.length?`<div class="card soft"><div class="section-kicker">Travel buffer</div><p class="muted">All tastings stay on this device until you delete browser data. Starting a new tasting does not replace earlier sessions.</p><div class="action-row">${pending?`<button class="primary" id="sync-all-pending">Export all ${pending} pending wines</button>`:`<button class="ghost" disabled>Nothing pending</button>`}</div></div>`:''}<div class="list">${state.sessions.length?[...state.sessions].sort((a,b)=>(b.updatedAt||b.createdAt||b.date).localeCompare(a.updatedAt||a.createdAt||a.date)).map(sess=>{const saved=savedWines(sess).length;const p=pendingWinesForSession(sess).length;return `<div class="list-item" data-open-session="${sess.id}"><div class="list-item-top"><div><strong>${esc(sess.winery||'Tasting')}</strong><div class="small muted">${esc(sess.date)} · ${esc(sess.location)} · ${esc(sess.taster)}</div></div><span class="pill">${saved} saved</span></div><div style="margin-top:7px">${p?`<span class="pill gold">${p} pending export</span>`:`<span class="pill"><span class="sync-dot ok"></span>Exported</span>`}</div></div>`;}).join(''):`<div class="empty"><div class="big">↺</div>No tastings yet.</div>`}</div></main>`; }
 function renderSessionView(){ return renderSummary(); }
 
 function renderSettings(){ const connected=Boolean(settings.googleScriptUrl && settings.googleExportKey); return `<main class="shell">${topbar({title:'Settings',back:'home'})}
@@ -285,8 +294,13 @@ function bind(){
 
   document.querySelectorAll('[data-mode]').forEach(el=>el.onclick=()=>{document.querySelectorAll('[data-mode]').forEach(x=>x.classList.remove('active'));el.classList.add('active');});
   const cs=document.getElementById('create-session'); if(cs) cs.onclick=()=>{
-    const s={id:uid('session'),date:document.getElementById('session-date').value||today(),winery:document.getElementById('session-winery').value.trim(),location:document.getElementById('session-location').value.trim(),taster:document.getElementById('session-taster').value,mode:document.querySelector('[data-mode].active')?.dataset.mode||'Guided',wines:[]};
-    settings.taster=s.taster;saveSettings(); const w=newWine();s.wines.push(w);state.sessions.push(s);state.currentSessionId=s.id;state.currentWineId=w.id;save();route('wineBasics');
+    const now=new Date().toISOString();
+    const s={id:uid('session'),date:document.getElementById('session-date').value||today(),winery:document.getElementById('session-winery').value.trim(),location:document.getElementById('session-location').value.trim(),taster:document.getElementById('session-taster').value,mode:document.querySelector('[data-mode].active')?.dataset.mode||'Guided',createdAt:now,updatedAt:now,wines:[]};
+    settings.taster=s.taster; saveSettings();
+    const w=newWine(); s.wines.push(w);
+    // Always append a brand-new session. Existing tastings remain untouched in local storage.
+    state.sessions=[...state.sessions,s];
+    state.currentSessionId=s.id; state.currentWineId=w.id; save(); route('wineBasics');
   };
 
   const w=currentWine(); const s=currentSession();
@@ -312,10 +326,11 @@ function bind(){
   const price=document.getElementById('price');if(price)price.onchange=()=>updateWine(x=>x.conclusion.price=price.value);
   const bottles=document.getElementById('bottles');if(bottles)bottles.onchange=()=>updateWine(x=>x.conclusion.bottles=Math.max(0,Number(bottles.value)||0));
   const remember=document.getElementById('remember');if(remember)remember.onchange=()=>updateWine(x=>x.conclusion.remember=remember.value.trim());
-  const saveWine=document.getElementById('save-wine');if(saveWine)saveWine.onclick=()=>{persistCurrentWine();showToast('Wine saved');setTimeout(()=>route('summary'),250);};
+  const saveWine=document.getElementById('save-wine');if(saveWine)saveWine.onclick=()=>{persistCurrentWine();if(s){s.updatedAt=new Date().toISOString();save();}showToast('Wine saved');setTimeout(()=>route('summary'),250);};
   const saveWineNext=document.getElementById('save-wine-next');if(saveWineNext)saveWineNext.onclick=()=>{persistCurrentWine();addFreshWine();showToast('Wine saved — next wine ready');setTimeout(()=>route('wineBasics'),180);};
   const addWine=document.getElementById('add-wine');if(addWine)addWine.onclick=()=>{addFreshWine();route('wineBasics');};
   const sync=document.getElementById('sync-session');if(sync)sync.onclick=()=>syncSession(s);
+  document.querySelectorAll('#sync-all-pending').forEach(btn=>btn.onclick=()=>syncAllPendingSessions());
 
   const ss=document.getElementById('save-settings');if(ss)ss.onclick=()=>{settings.taster=document.getElementById('default-taster').value.trim()||'Taster';settings.googleScriptUrl=document.getElementById('script-url').value.trim();settings.googleExportKey=document.getElementById('export-key').value.trim();saveSettings();showToast('Saved on this device');setTimeout(()=>render(),250);};
   const clearGoogle=document.getElementById('clear-google-settings');if(clearGoogle)clearGoogle.onclick=()=>{settings.googleScriptUrl='';settings.googleExportKey='';saveSettings();render();showToast('Google Sheets connection removed from this device');};
@@ -337,19 +352,37 @@ function flattenRecord(s,w){
   };
 }
 
+async function postWineToGoogle(s,w){
+  const payload=flattenRecord(s,w);
+  const body=new URLSearchParams(); body.set('payload',JSON.stringify(payload)); body.set('key',settings.googleExportKey);
+  await fetch(settings.googleScriptUrl,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body});
+  w.synced=true;
+  w.syncedAt=new Date().toISOString();
+}
+
 async function syncSession(s){
   if(!settings.googleScriptUrl || !settings.googleExportKey){ showToast('Add your Google Sheets URL and export key in Settings'); return; }
   if(!navigator.onLine){ showToast('Offline — everything stays saved locally'); return; }
+  const target=pendingWinesForSession(s);
+  if(!target.length){ showToast('Nothing pending in this tasting'); return; }
   try{
-    for(const w of s.wines){
-      const payload=flattenRecord(s,w);
-      const body=new URLSearchParams(); body.set('payload',JSON.stringify(payload)); body.set('key',settings.googleExportKey);
-      await fetch(settings.googleScriptUrl,{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body});
-      w.synced=true;
-    }
-    save(); render(); showToast(`Sent ${s.wines.length} wine${s.wines.length===1?'':'s'} to Google Sheets`);
-  }catch(e){ console.error(e); showToast('Export failed — local data is safe'); }
+    for(const w of target) await postWineToGoogle(s,w);
+    s.updatedAt=new Date().toISOString(); save(); render(); showToast(`Sent ${target.length} pending wine${target.length===1?'':'s'} to Google Sheets`);
+  }catch(e){ console.error(e); save(); showToast('Export stopped — unsent local data is safe'); }
 }
+
+async function syncAllPendingSessions(){
+  if(!settings.googleScriptUrl || !settings.googleExportKey){ showToast('Add your Google Sheets URL and export key in Settings'); return; }
+  if(!navigator.onLine){ showToast('Offline — everything stays saved locally'); return; }
+  const queue=allPendingWines();
+  if(!queue.length){ showToast('Nothing pending'); return; }
+  let sent=0;
+  try{
+    for(const item of queue){ await postWineToGoogle(item.session,item.wine); sent++; }
+    save(); render(); showToast(`Sent all ${sent} pending wine${sent===1?'':'s'} to Google Sheets`);
+  }catch(e){ console.error(e); save(); render(); showToast(`Sent ${sent}; remaining wines stay saved locally`); }
+}
+
 
 if('serviceWorker' in navigator){ window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(console.warn)); }
 render();
