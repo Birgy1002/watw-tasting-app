@@ -1,4 +1,4 @@
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.6.0';
 const STORAGE_KEY = 'watw_tasting_state_v1';
 const SETTINGS_KEY = 'watw_tasting_settings_v1';
 
@@ -33,7 +33,10 @@ function load(key, fallback){
 }
 function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
 function saveSettings(){ localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
-function uid(prefix='id'){ return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,8)}`; }
+function uid(prefix='id'){
+  const randomPart = (globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/-/g,'').slice(0,16);
+  return `${prefix}_${Date.now().toString(36)}_${randomPart}`;
+}
 function slug(s=''){ return s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''); }
 function deterministicSessionKey(s){ return [s.date,s.winery,s.location].map(slug).join('__'); }
 function deterministicWineKey(s,w){ return [deterministicSessionKey(s),w.name,w.vintage].map(slug).join('__'); }
@@ -50,11 +53,47 @@ function newWine(){ return {
   palate:{ sweetness:null, acidity:null, tannin:null, alcohol:null, body:null, intensity:null, finish:null, descriptors:[], custom:[], mousseTexture:'', moussePersistence:null },
   character:{ freshRipe:null, leanRich:null, simpleComplex:null, youngDeveloped:null, oak:null, delicatePowerful:null },
   conclusion:{ quality:'', personal:'', drinkAgain:'', wouldBuy:'', favorite:false, price:'', bottles:0, remember:'' },
-  synced:false, lastEditedAt:new Date().toISOString()
+  synced:false, savedAt:null, lastEditedAt:new Date().toISOString()
 }; }
 
 function route(name, opts={}){ state.route=name; Object.assign(state,opts); save(); render(); window.scrollTo({top:0,behavior:'instant'}); }
-function updateWine(mutator){ const w=currentWine(); if(!w)return; mutator(w); w.lastEditedAt=new Date().toISOString(); w.synced=false; save(); }
+function updateWine(mutator){
+  const s=currentSession();
+  if(!s || !state.currentWineId) return;
+  const i=s.wines.findIndex(w=>w.id===state.currentWineId);
+  if(i<0) return;
+  mutator(s.wines[i]);
+  s.wines[i].lastEditedAt=new Date().toISOString();
+  s.wines[i].synced=false;
+  save();
+}
+
+function persistCurrentWine(){
+  const w=currentWine();
+  if(!w) return false;
+  const price=document.getElementById('price');
+  const bottles=document.getElementById('bottles');
+  const remember=document.getElementById('remember');
+  if(price) w.conclusion.price=price.value;
+  if(bottles) w.conclusion.bottles=Math.max(0,Number(bottles.value)||0);
+  if(remember) w.conclusion.remember=remember.value.trim();
+  w.savedAt=new Date().toISOString();
+  w.lastEditedAt=w.savedAt;
+  w.synced=false;
+  save();
+  return true;
+}
+
+function addFreshWine(){
+  const s=currentSession();
+  if(!s) return null;
+  const nw=newWine();
+  s.wines.push(nw);
+  state.currentWineId=nw.id;
+  state.step=null;
+  save();
+  return nw;
+}
 
 function icon(name){
   const m={home:'⌂',look:'◉',nose:'⌁',palate:'◒',character:'≋',conclusion:'♡',wine:'◇',settings:'⚙',history:'↺',plus:'＋',star:'★'}; return m[name]||'•';
@@ -207,7 +246,7 @@ function renderConclusion(w){ const c=w.conclusion; return `<section><div class=
     <button class="ghost inline-check" id="favorite"><span class="favorite-star ${c.favorite?'active':''}">★</span><span>${c.favorite?'Favorite':'Mark as favorite'}</span></button>
     <label class="field"><span class="field-label">One thing to remember</span><textarea id="remember" placeholder="e.g. Extremely saline finish.">${esc(c.remember)}</textarea></label>
   </div>
-  <div class="action-row"><button class="primary" id="save-wine">Save Wine</button></div></section>`; }
+  <div class="action-row"><button class="primary" id="save-wine-next">Save & Add Next Wine</button><button class="ghost" id="save-wine">Save & Finish</button></div></section>`; }
 
 function nextButton(step){ return `<div class="action-row"><button class="primary" data-next-step="${step}">Next</button></div>`; }
 
@@ -219,7 +258,7 @@ function renderSummary(){ const s=currentSession(); if(!s) return renderHome(); 
   <div class="list">${s.wines.length?s.wines.map((w,i)=>wineListItem(w,i)).join(''):`<div class="empty"><div class="big">◇</div>No wines yet.</div>`}</div>
   <div class="card soft"><div class="section-kicker">Session</div><p><strong>Taster:</strong> ${esc(s.taster)}<br><strong>Mode:</strong> ${esc(s.mode)}<br><strong>Session key:</strong> <span class="small muted">${esc(deterministicSessionKey(s))}</span></p></div>
  </main>`; }
-function wineListItem(w,i){ return `<div class="list-item" data-edit-wine="${w.id}"><div class="list-item-top"><div><strong>${i+1}. ${esc(w.name||'Untitled wine')}</strong><div class="small muted">${esc(w.vintage)} ${w.grapes?`· ${esc(w.grapes)}`:''}</div></div><div class="favorite-star ${w.conclusion.favorite?'active':''}">★</div></div><div>${w.conclusion.personal?`<span class="pill burgundy">${esc(w.conclusion.personal)}</span>`:''}${w.conclusion.wouldBuy?`<span class="pill">Buy: ${esc(w.conclusion.wouldBuy)}</span>`:''}${Number(w.conclusion.bottles)>0?`<span class="pill gold">${w.conclusion.bottles} bottle${Number(w.conclusion.bottles)===1?'':'s'}</span>`:''}<span class="pill"><span class="sync-dot ${w.synced?'ok':''}"></span>${w.synced?'Sent':'Local only'}</span></div></div>`; }
+function wineListItem(w,i){ return `<div class="list-item" data-edit-wine="${w.id}"><div class="list-item-top"><div><strong>${i+1}. ${esc(w.name||'Untitled wine')}</strong><div class="small muted">${esc(w.vintage)} ${w.grapes?`· ${esc(w.grapes)}`:''}</div></div><div class="favorite-star ${w.conclusion.favorite?'active':''}">★</div></div><div>${w.conclusion.personal?`<span class="pill burgundy">${esc(w.conclusion.personal)}</span>`:''}${w.conclusion.wouldBuy?`<span class="pill">Buy: ${esc(w.conclusion.wouldBuy)}</span>`:''}${Number(w.conclusion.bottles)>0?`<span class="pill gold">${w.conclusion.bottles} bottle${Number(w.conclusion.bottles)===1?'':'s'}</span>`:''}<span class="pill"><span class="sync-dot ${w.synced?'ok':''}"></span>${w.synced?'Sent':(w.savedAt?'Saved locally':'Draft')}</span></div></div>`; }
 
 function renderHistory(){ return `<main class="shell">${topbar({title:'Previous Tastings',back:'home'})}<div class="list">${state.sessions.length?[...state.sessions].sort((a,b)=>b.date.localeCompare(a.date)).map(s=>`<div class="list-item" data-open-session="${s.id}"><div class="list-item-top"><div><strong>${esc(s.winery||'Tasting')}</strong><div class="small muted">${esc(s.date)} · ${esc(s.location)} · ${esc(s.taster)}</div></div><span class="pill">${s.wines.length} wines</span></div></div>`).join(''):`<div class="empty"><div class="big">↺</div>No tastings yet.</div>`}</div></main>`; }
 function renderSessionView(){ return renderSummary(); }
@@ -273,8 +312,9 @@ function bind(){
   const price=document.getElementById('price');if(price)price.onchange=()=>updateWine(x=>x.conclusion.price=price.value);
   const bottles=document.getElementById('bottles');if(bottles)bottles.onchange=()=>updateWine(x=>x.conclusion.bottles=Math.max(0,Number(bottles.value)||0));
   const remember=document.getElementById('remember');if(remember)remember.onchange=()=>updateWine(x=>x.conclusion.remember=remember.value.trim());
-  const saveWine=document.getElementById('save-wine');if(saveWine)saveWine.onclick=()=>{if(price)w.conclusion.price=price.value;if(bottles)w.conclusion.bottles=Math.max(0,Number(bottles.value)||0);if(remember)w.conclusion.remember=remember.value.trim();save();showToast('Wine saved');setTimeout(()=>route('summary'),250);};
-  const addWine=document.getElementById('add-wine');if(addWine)addWine.onclick=()=>{const nw=newWine();s.wines.push(nw);state.currentWineId=nw.id;save();route('wineBasics');};
+  const saveWine=document.getElementById('save-wine');if(saveWine)saveWine.onclick=()=>{persistCurrentWine();showToast('Wine saved');setTimeout(()=>route('summary'),250);};
+  const saveWineNext=document.getElementById('save-wine-next');if(saveWineNext)saveWineNext.onclick=()=>{persistCurrentWine();addFreshWine();showToast('Wine saved — next wine ready');setTimeout(()=>route('wineBasics'),180);};
+  const addWine=document.getElementById('add-wine');if(addWine)addWine.onclick=()=>{addFreshWine();route('wineBasics');};
   const sync=document.getElementById('sync-session');if(sync)sync.onclick=()=>syncSession(s);
 
   const ss=document.getElementById('save-settings');if(ss)ss.onclick=()=>{settings.taster=document.getElementById('default-taster').value.trim()||'Taster';settings.googleScriptUrl=document.getElementById('script-url').value.trim();settings.googleExportKey=document.getElementById('export-key').value.trim();saveSettings();showToast('Saved on this device');setTimeout(()=>render(),250);};
